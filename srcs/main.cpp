@@ -1,6 +1,14 @@
 #include "IrcServer.hpp"
-#include <cstdlib> // For atoi
+#include <cstdlib>
 #include <iostream>
+
+volatile sig_atomic_t	g_running = 1;
+
+// Only sets the flag: anything else (delete, cout, close) is not async-signal-safe
+static void	stopServer(int sig) {
+    (void)sig;
+    g_running = 0;
+}
 
 int main(int argc, char** argv) {
     if (argc != 3) {
@@ -20,6 +28,10 @@ int main(int argc, char** argv) {
         std::cerr << "Error: Password cannot be empty." << std::endl;
         return 1;
     }
+
+    signal(SIGPIPE, SIG_IGN);
+    signal(SIGINT, stopServer);
+    signal(SIGQUIT, stopServer);
 
     // Try-catch block to handle errors in the server
     try {

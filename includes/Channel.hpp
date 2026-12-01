@@ -1,10 +1,12 @@
 #ifndef CHANNEL_HPP
-#define CHANNEL_HPP
+# define CHANNEL_HPP
 
-#include <string>
-#include <map>
-#include <vector>
-#include "Client.hpp"
+# include <string>
+# include <map>
+# include <vector>
+# include <sstream>
+
+# include "Client.hpp"
 
 # define ERR_CHANNELISFULL_CODE ":ircserv 471 "
 # define ERR_CHANNELISFULL_MSG " :Cannot join channel (+l)"
@@ -14,6 +16,8 @@
 # define ERR_BADCHANNELKEY_MSG " :Cannot join channel (+k)"
 # define ERR_KEYSET_CODE ":ircserv 467 "
 # define ERR_KEYSET_MSG " :Channel key already set"
+# define ERR_INVALIDMODEPARAM_CODE ":ircserv 696 "
+# define ERR_INVALIDMODEPARAM_MSG " :Invalid limit, must be a positive number"
 
 class IrcServer;
 
@@ -61,19 +65,24 @@ class Channel {
 		void	setKey(const std::string &newKey);
 		std::string	&getKey();
 		std::string getMemberListString() const;
+		std::string	getModeString();
+		void	cleanAll();
 
-		// Functions for MODE commands
-		typedef void (Channel::*t_modeFunc)(IrcServer &server, Client *client, t_modeCmd cmd, const std::vector<std::string>& params);
+		// Functions for MODE commands.
+		// Each one gets only its own argument (empty if the flag takes none) and
+		// returns true only if the channel actually changed (so it gets broadcast).
+		typedef bool (Channel::*t_modeFunc)(IrcServer &server, Client *client, t_modeCmd cmd, const std::string &arg);
 		typedef struct s_modeEntry {
 			char	c;
 			t_modeFunc  funct;
 		}	t_modeEntry;
 		static Channel::t_modeEntry	*getModeCmds();
-		void modeI(IrcServer &server, Client *client, t_modeCmd cmd, const std::vector<std::string>& params);
-		void modeT(IrcServer &server, Client *client, t_modeCmd cmd, const std::vector<std::string>& params);
-		void modeK(IrcServer &server, Client *client, t_modeCmd cmd, const std::vector<std::string>& params);
-		void modeO(IrcServer &server, Client *client, t_modeCmd cmd, const std::vector<std::string>& params);
-		void modeL(IrcServer &server, Client *client, t_modeCmd cmd, const std::vector<std::string>& params);
+		static bool	modeNeedsArg(char sign, char c);
+		bool modeI(IrcServer &server, Client *client, t_modeCmd cmd, const std::string &arg);
+		bool modeT(IrcServer &server, Client *client, t_modeCmd cmd, const std::string &arg);
+		bool modeK(IrcServer &server, Client *client, t_modeCmd cmd, const std::string &arg);
+		bool modeO(IrcServer &server, Client *client, t_modeCmd cmd, const std::string &arg);
+		bool modeL(IrcServer &server, Client *client, t_modeCmd cmd, const std::string &arg);
 };
 
 #endif

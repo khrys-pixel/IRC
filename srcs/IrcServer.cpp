@@ -11,23 +11,30 @@ IrcServer::~IrcServer() {
     for (size_t i = 0; i < _pollFds.size(); ++i) {
         close(_pollFds[i].fd);
     }
-    // Map cleanup
+    // Clients cleanup
     for (std::map<int, Client*>::iterator it = _clients.begin(); it != _clients.end(); ++it) {
         delete it->second;
     }
+
+    // Channels cleanup
+    for (std::map<std::string, Channel*>::iterator it = _channels.begin(); it != _channels.end(); ++it) {
+        it->second->cleanAll();
+        delete it->second;
+    }
     _clients.clear();
+    _channels.clear();
 }
 
 void IrcServer::initSocket() {
     _listenSocketFd = socket(AF_INET, SOCK_STREAM, 0);
     if (_listenSocketFd == -1) {
-        perror("socket");
+        std::cerr << "socket" << std::endl;
         throw std::runtime_error("Failed to create socket");
     }
 
     int opt = 1;
     if (setsockopt(_listenSocketFd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)) == -1) {
-        perror("setsockopt");
+        std::cerr << "setsockopt" << std::endl;
         close(_listenSocketFd);
         throw std::runtime_error("Failed to set SO_REUSEADDR");
     }
@@ -41,13 +48,13 @@ void IrcServer::initSocket() {
     _serverAddr.sin_port = htons(_port);
 
     if (bind(_listenSocketFd, (struct sockaddr *)&_serverAddr, sizeof(_serverAddr)) == -1) {
-        perror("bind");
+        std::cerr << "bind" << std::endl;
         close(_listenSocketFd);
         throw std::runtime_error("Failed to bind socket");
     }
 
     if (listen(_listenSocketFd, SOMAXCONN) == -1) {
-        perror("listen");
+        std::cerr << "listen" << std::endl;
         close(_listenSocketFd);
         throw std::runtime_error("Failed to listen on socket");
     }
@@ -63,7 +70,7 @@ void IrcServer::initSocket() {
 void IrcServer::setSocketNonBlocking(int fd) {
     // Correct O_NONBLOCK setup, essential for single-threaded operation
     if (fcntl(fd, F_SETFL, O_NONBLOCK) == -1) {
-        perror("fcntl O_NONBLOCK");
+        std::cerr << "fcntl O_NONBLOCK" << std::endl;
         throw std::runtime_error("Failed to set socket to non-blocking");
     }
 }
@@ -71,11 +78,13 @@ void IrcServer::setSocketNonBlocking(int fd) {
 void IrcServer::run() {
     std::cout << "IRC Server started on port " << _port << "..." << std::endl;
 
-    while (true) {
+    while (g_running) {
         int pollCount = poll(_pollFds.data(), _pollFds.size(), -1);
 
         if (pollCount == -1) {
-            perror("poll");
+            if (!g_running)     // interrupted by SIGINT/SIGQUIT: check our flag, not errno
+                break;
+            std::cerr << "poll" << std::endl;
             continue;
         }
 
@@ -107,7 +116,7 @@ void IrcServer::acceptNewConnection() {
 
     int clientFd = accept(_listenSocketFd, (struct sockaddr *)&clientAddr, &clientAddrLen);
     if (clientFd == -1) {
-        perror("accept");
+        std::cerr << "accept" << std::endl;
         return; 
     }
 
@@ -136,37 +145,44 @@ void IrcServer::acceptNewConnection() {
 
 void IrcServer::handleClientActivity(int fd, int index) {
     Client* client = _clients[fd];
-    if (!client) return; 
+    if (!client) return;
+
+    // --- Errors check ---
+    if (_pollFds[index].revents & (POLLERR | POLLNVAL)) {
+        if (_pollFds[index].revents & POLLNVAL)
+            std::cerr << "POLLNVAL (fd:" << fd << ")" << std::endl;
+        else if (_pollFds[index].revents & POLLERR)
+            std::cerr << "POLLERR (socket broken)" << std::endl;
+        disconnectClient(fd, index);
+        return ;
+    }
 
     // --- Input Buffering (POLLIN) ---
     if (_pollFds[index].revents & POLLIN) {
         char buffer[2048];
         int bytesRead = recv(fd, buffer, sizeof(buffer) - 1, 0);
 
-        if (bytesRead > 0) {
-            buffer[bytesRead] = '\0';
-            
-            // 1. Buffer the raw data received within the Client object
-            client->addToInputBuffer(buffer);
-
-            // 2. Aggregate packets and extract complete IRC commands (\r\n)
-            std::string commandString;
-            while (client->getNextCommand(commandString)) {
-                // Buffer management successful, ONE complete command obtained
-                parseAndExecute(client, commandString);
-            }
-        } else {
-            if (bytesRead == 0) {
-                std::cout << "Client (fd: " << fd << ") disconnected gracefully." << std::endl;
-            } else if (errno == EWOULDBLOCK || errno == EAGAIN) {
-                // Common with non-blocking sockets (no data ready)
-                std::cerr << "POLLIN with no data (fd:" << fd << ")" << std::endl;
-            } else {
-                // Actual receive error
-                perror("recv error");
-            }
+        if (bytesRead <= 0) {
+            std::cout << "Client (fd: " << fd << ") disconnected gracefully." << std::endl;
             disconnectClient(fd, index);
-            return; // Client gone, exit loop
+            return;
+        }
+
+        buffer[bytesRead] = '\0';
+        // 1. Buffer the raw data received within the Client object
+        client->addToInputBuffer(buffer);
+
+        // 2. Aggregate packets and extract complete IRC commands (\r\n)
+        std::string commandString;
+        while (client->getNextCommand(commandString)) {
+            // Buffer management successful, ONE complete command obtained
+            parseAndExecute(client, commandString);
+        }
+
+        if (_pollFds[index].revents & POLLHUP) {
+            std::cout << "Client (fd: " << fd << ") disconnected gracefully." << std::endl;
+            disconnectClient(fd, index);
+            return;
         }
     }
 
@@ -175,38 +191,23 @@ void IrcServer::handleClientActivity(int fd, int index) {
         const std::string& outputBuffer = client->getOutputBuffer();
         if (!outputBuffer.empty()) {
             int bytesSent = send(fd, outputBuffer.c_str(), outputBuffer.size(), 0);
-            if (bytesSent > 0) {
-                // Remove sent bytes from the buffer
-                client->removeFromOutputBuffer(bytesSent);
-            } else {
-                // can we read errno after call per subject?
-                if (bytesSent == -1 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-                    // Send buffer is full, cannot write right now; POLLOUT will fire again
-                } else {
-                    perror("send error");
-                    disconnectClient(fd, index);
-                    return; // exit early
-                }
+            if (bytesSent <= 0) {
+                std::cerr << "send failed on fd " << fd << std::endl;
+                disconnectClient(fd, index);
+                return; // exit early
             }
+
+            // Remove sent bytes from the buffer
+            client->removeFromOutputBuffer(bytesSent);
         }
 
-        // --- Crucial optimization: If the buffer is now empty, STOP waiting for POLLOUT ---
+        // --- Optimization: If the buffer is now empty, STOP waiting for POLLOUT ---
         if (outputBuffer.empty()) {
             _pollFds[index].events &= ~POLLOUT;
         }
     }
-
-    // Check for POLLERR or POLLHUP, which also require disconnecting.
-    if (_pollFds[index].revents & (POLLERR | POLLHUP | POLLNVAL)) {
-        if (_pollFds[index].revents & POLLNVAL) std::cerr << "POLLNVAL (fd:" << fd << ")" << std::endl;
-        else if (_pollFds[index].revents & POLLERR) perror("POLLERR (socket broken)");
-        else std::cout << "Client (fd: " << fd << ") hung up." << std::endl;
-        
-        disconnectClient(fd, index);
-    }
 }
 
-// **CORRECTED**: Scope added
 // Helper function to queue a message for a client and request POLLOUT
 void IrcServer::sendToClientBuffer(Client* client, const std::string& message) {
     if (!client)
@@ -225,13 +226,37 @@ void IrcServer::sendToClientBuffer(Client* client, const std::string& message) {
     }
 }
 
+void    IrcServer::exitChannel(Client *cl, Channel *ch) {
+
+    bool wasMember = ch->isChannelMember(cl);
+
+    ch->removeMember(cl->getFd()); // if not member, it just deletes invites
+    if (wasMember && ch->isEmpty()) {
+        _channels.erase(ch->getName());
+        delete ch;
+    } else {
+        if (wasMember && ch->getOperators().empty()) // operator promotion
+            ch->addOperator(ch->getMembers().begin()->second);
+    }
+}
+
 void IrcServer::disconnectClient(int fd, int index) {
     close(fd);
     _pollFds.erase(_pollFds.begin() + index);
-
+    Client  *cl = findClientByFd(fd);
+    if (!cl)
+        return ;
+    std::map<std::string, Channel*>::iterator it = _channels.begin();
+    while (it != _channels.end()) {
+        std::map<std::string, Channel*>::iterator next = it; // exit may erase it
+        next++;
+        exitChannel(cl, it->second);
+        it = next;
+    }
     // clean up Client object
     delete _clients[fd];
     _clients.erase(fd);
+
 }
 
 Client	*IrcServer::findClientByNick(const std::string &nick) {
@@ -240,6 +265,13 @@ Client	*IrcServer::findClientByNick(const std::string &nick) {
 			return it->second;
 	}
 	return NULL;
+}
+
+Client  *IrcServer::findClientByFd(const int fd) {
+    std::map<int, Client*>::iterator it = _clients.find(fd);
+    if (it == _clients.end())
+        return NULL;
+    return it->second;
 }
 
 void	IrcServer::formatAndSend(Client *reciever, Client *sender, Channel *channel, const std::string &msg, const std::string &op) {
@@ -257,9 +289,12 @@ void	IrcServer::formatAndSend(Client *reciever, Client *sender, Channel *channel
 	}
 }
 
-// void	IrcServer::makeOperator(Channel *channel, Client *client, bool status) {
-//     if (status == true)
-// 		channel->addOperator(client);
-// 	else
-// 		channel->removeOperator(client->getFd());
-// }
+bool	IrcServer::checkNickFormat(const std::string &s) {
+	if (s.empty() || s.size() > 30)
+		return false;
+	if (s[0] == '#' || s[0] == '&' || s[0] == ':' || (s[0] >= '0' && s[0] <= '9'))
+		return false;
+	if (s.find_first_of(" ,@!*?") != std::string::npos)
+    	return false;
+	return true;
+}

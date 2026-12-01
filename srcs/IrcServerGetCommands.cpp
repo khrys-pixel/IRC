@@ -48,17 +48,21 @@ static void	parseCommand(std::string &restOfCommand, size_t firstSpace, std::vec
 }
 
 void	IrcServer::executeCommand(Client *client, std::string &command, std::vector<std::string> &parameters) {
-    std::map<std::string, CommandHandler>::iterator it = _commandMap.find(command);
-    if (it == _commandMap.end()) {
+    if (!client->isRegistered() && 
+        !(command == "PASS" || command == "NICK" || command == "USER" || command == "PING" || command == "CAP")) {
+        sendToClientBuffer(client, ":ircserv 451 * :You have not registered");
+        return ;
     }
-	if (it != _commandMap.end()) {
+    if (command == "CAP"  || command == "QUIT")
+        return ;
+
+    std::map<std::string, CommandHandler>::iterator it = _commandMap.find(command);
+    if (it != _commandMap.end()) {
 		CommandHandler handler = it->second;
 		(this->*handler)(client, parameters);
 	} else {
-        if (!client->isRegistered()) {
-            sendToClientBuffer(client, ":ircserv 451 * :You have not registered");
-        }
-		// Unknown command handling / send ERR_UNKNOWNCOMMAND (421)
+        sendToClientBuffer(client, ERR_UNKNOWNCOMMAND_CODE + client->getNickname() + " " + command + ERR_UNKNOWNCOMMAND_MSG);
+        return ;
 	}
 }
 

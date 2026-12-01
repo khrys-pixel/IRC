@@ -44,6 +44,8 @@ void	Channel::removeMember(int fd) {
 	_members.erase(fd);
 	if (_operators.count(fd) > 0)
 		_operators.erase(fd);
+	if (_invites.count(fd) > 0)
+		_invites.erase(fd);
 }
 
 void	Channel::removeOperator(int fd) {
@@ -71,6 +73,32 @@ std::string	Channel::getMemberListString() const {
 	return list;
 }
 
+std::string	Channel::getModeString() {
+	std::string res = "+";
+	bool		k = false;
+	bool		l = false;
+	if (isInviteOnly())
+		res.append("i");
+	if (isRestrictedTopic())
+		res.append("t");
+	if (!getKey().empty()) {
+		res.append("k");
+		k = true;
+	}
+	if (getUserLimit() != -1) {
+		res.append("l");
+		l = true;
+	}
+	if (k)
+		res.append(" " + getKey());
+	if (l) {
+		std::ostringstream oss;
+		oss << getUserLimit();
+		res.append(" " + oss.str());
+	}
+	return res;
+}
+
 bool	Channel::isChannelMember(Client *client) const {
 	return _members.count(client->getFd()) > 0;
 }
@@ -92,11 +120,11 @@ void	Channel::setInviteOnly(bool status) {
 }
 
 bool	Channel::canBeJoined(Client *client, std::string *msg, const std::string &key) {
-	if ((_userLimit != -1 && _members.size() == static_cast<long unsigned int>(_userLimit)) || _userLimit == 0) {
+	if ((_userLimit != -1 && _members.size() >= static_cast<long unsigned int>(_userLimit))) {
 		*msg = ERR_CHANNELISFULL_CODE + _name + ERR_CHANNELISFULL_MSG;
 		return false;
 	} else if (_inviteOnly == true && _invites.count(client->getFd()) < 1) {
-		*msg = ERR_INVITEONLYCHAN_CODE + _name + ERR_CHANNELISFULL_MSG;
+		*msg = ERR_INVITEONLYCHAN_CODE + _name + ERR_INVITEONLYCHAN_MSG;
 		return false;
 	} else if (!_passkey.empty() && key != _passkey) {
 		*msg = ERR_BADCHANNELKEY_CODE + _name + ERR_BADCHANNELKEY_MSG;
@@ -115,4 +143,10 @@ void	Channel::setKey(const std::string &newKey) {
 
 std::string	&Channel::getKey() {
 	return _passkey;
+}
+
+void	Channel::cleanAll() {
+	_members.clear();
+	_operators.clear();
+	_invites.clear();
 }
