@@ -19,8 +19,9 @@ bool	Channel::modeI(IrcServer &server, Client *client, t_modeCmd cmd, const std:
 	(void)client;
 	(void)arg;
 	bool	status = (cmd.sign == '+');
+	// Nothing changes, nothing to announce
 	if (_inviteOnly == status)
-		return false; // nothing changes, nothing to announce
+		return false;
 	this->setInviteOnly(status);
 	return true;
 }
@@ -39,7 +40,7 @@ bool	Channel::modeT(IrcServer &server, Client *client, t_modeCmd cmd, const std:
 bool	Channel::modeK(IrcServer &server, Client *client, t_modeCmd cmd, const std::string &arg) {
 	if (cmd.sign == '+') {
 		if (!this->getKey().empty()) {
-			server.sendToClientBuffer(client, ERR_KEYSET_CODE + client->getNickname() + " " + _name + ERR_KEYSET_MSG);
+			server.formatAndSend(client, NULL, NULL, " " + _name + ERR_KEYSET_MSG, ERR_KEYSET_CODE);
 			return false;
 		}
 		this->setKey(arg);
@@ -47,7 +48,7 @@ bool	Channel::modeK(IrcServer &server, Client *client, t_modeCmd cmd, const std:
 		if (this->getKey().empty())
 			return false;
 		if (arg != this->getKey()) {
-			server.sendToClientBuffer(client, ERR_BADCHANNELKEY_CODE + client->getNickname() + " " + _name + ERR_BADCHANNELKEY_MSG);
+			server.formatAndSend(client, NULL, NULL, " " + _name + ERR_BADCHANNELKEY_MSG, ERR_BADCHANNELKEY_CODE);
 			return false;
 		}
 		this->setKey("");
@@ -62,8 +63,7 @@ bool	Channel::modeO(IrcServer &server, Client *client, t_modeCmd cmd, const std:
 			target = it->second;
 	}
 	if (!target) {
-		server.sendToClientBuffer(client, ERR_USERNOTINCHANNEL_CODE + client->getNickname() + " " + arg
-			+ " " + _name + ERR_USERNOTINCHANNEL_MSG);
+		server.formatAndSend(client, NULL, NULL, " " + arg + " " + _name + ERR_USERNOTINCHANNEL_MSG, ERR_USERNOTINCHANNEL_CODE);
 		return false;
 	}
 	if (cmd.sign == '+') {
@@ -85,8 +85,7 @@ bool	Channel::modeL(IrcServer &server, Client *client, t_modeCmd cmd, const std:
 		int	limit = 0;
 		ss >> limit;
 		if (ss.fail() || !ss.eof() || limit <= 0) {
-			server.sendToClientBuffer(client, ERR_INVALIDMODEPARAM_CODE + client->getNickname() + " " + _name
-				+ " l " + arg + ERR_INVALIDMODEPARAM_MSG);
+			server.formatAndSend(client, NULL, NULL, " " + _name + " l " + arg + ERR_INVALIDMODEPARAM_MSG, ERR_INVALIDMODEPARAM_CODE);
 			return false;
 		}
 		this->setUserLimit(limit);

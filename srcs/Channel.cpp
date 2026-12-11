@@ -24,14 +24,6 @@ const std::map<int, Client*>	&Channel::getOperators() const {
 	return _operators;
 }
 
-int	Channel::getUserLimit() {
-	return _userLimit;
-}
-
-void	Channel::setUserLimit(int limit) {
-	_userLimit = limit;
-}
-
 void	Channel::addMember(Client* client) {
 	_members[client->getFd()] = client;
 }
@@ -52,12 +44,69 @@ void	Channel::removeOperator(int fd) {
 	_operators.erase(fd);
 }
 
+bool	Channel::isChannelMember(Client *client) const {
+	return _members.count(client->getFd()) > 0;
+}
+
+bool	Channel::isOperator(Client *client) const {
+	return _operators.count(client->getFd()) > 0;
+}
+
 bool	Channel::isEmpty() const {
 	return _members.empty();
 }
 
 bool	Channel::isInviteOnly() {
 	return _inviteOnly;
+}
+
+bool	Channel::isRestrictedTopic() {
+	return _topicRestriction;
+}
+
+void	Channel::setTopicRestriction(bool status) {
+	_topicRestriction = status;
+}
+
+void	Channel::setInviteOnly(bool status) {
+	_inviteOnly = status;
+}
+
+int	Channel::getUserLimit() {
+	return _userLimit;
+}
+
+void	Channel::setUserLimit(int limit) {
+	_userLimit = limit;
+}
+
+bool	Channel::canBeJoined(Client *client, std::string *code, std::string *msg, const std::string &key) {
+	if ((_userLimit != -1 && _members.size() >= static_cast<long unsigned int>(_userLimit))) {
+		*code = ERR_CHANNELISFULL_CODE;
+		*msg = " " + _name + ERR_CHANNELISFULL_MSG;
+		return false;
+	} else if (_inviteOnly == true && _invites.count(client->getFd()) < 1) {
+		*code = ERR_INVITEONLYCHAN_CODE;
+		*msg = " " + _name + ERR_INVITEONLYCHAN_MSG;
+		return false;
+	} else if (!_passkey.empty() && key != _passkey) {
+		*code = ERR_BADCHANNELKEY_CODE;
+		*msg = " " + _name + ERR_BADCHANNELKEY_MSG;
+		return false;
+	}
+	return true;
+}
+
+void	Channel::addInvite(Client *client) {
+	_invites[client->getFd()] = client;
+}
+
+void	Channel::setKey(const std::string &newKey) {
+	_passkey = newKey;
+}
+
+std::string	&Channel::getKey() {
+	return _passkey;
 }
 
 std::string	Channel::getMemberListString() const {
@@ -97,52 +146,6 @@ std::string	Channel::getModeString() {
 		res.append(" " + oss.str());
 	}
 	return res;
-}
-
-bool	Channel::isChannelMember(Client *client) const {
-	return _members.count(client->getFd()) > 0;
-}
-
-bool	Channel::isOperator(Client *client) const {
-	return _operators.count(client->getFd()) > 0;
-}
-
-bool	Channel::isRestrictedTopic() {
-	return _topicRestriction;
-}
-
-void	Channel::setTopicRestriction(bool status) {
-	_topicRestriction = status;
-}
-
-void	Channel::setInviteOnly(bool status) {
-	_inviteOnly = status;
-}
-
-bool	Channel::canBeJoined(Client *client, std::string *msg, const std::string &key) {
-	if ((_userLimit != -1 && _members.size() >= static_cast<long unsigned int>(_userLimit))) {
-		*msg = ERR_CHANNELISFULL_CODE + _name + ERR_CHANNELISFULL_MSG;
-		return false;
-	} else if (_inviteOnly == true && _invites.count(client->getFd()) < 1) {
-		*msg = ERR_INVITEONLYCHAN_CODE + _name + ERR_INVITEONLYCHAN_MSG;
-		return false;
-	} else if (!_passkey.empty() && key != _passkey) {
-		*msg = ERR_BADCHANNELKEY_CODE + _name + ERR_BADCHANNELKEY_MSG;
-		return false;
-	}
-	return true;
-}
-
-void	Channel::addInvite(Client *client) {
-	_invites[client->getFd()] = client;
-}
-
-void	Channel::setKey(const std::string &newKey) {
-	_passkey = newKey;
-}
-
-std::string	&Channel::getKey() {
-	return _passkey;
 }
 
 void	Channel::cleanAll() {

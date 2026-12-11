@@ -7,17 +7,7 @@
 # include <sstream>
 
 # include "Client.hpp"
-
-# define ERR_CHANNELISFULL_CODE ":ircserv 471 "
-# define ERR_CHANNELISFULL_MSG " :Cannot join channel (+l)"
-# define ERR_INVITEONLYCHAN_CODE ":ircserv 473 "
-# define ERR_INVITEONLYCHAN_MSG " :Cannot join channel (+i)"
-# define ERR_BADCHANNELKEY_CODE ":ircserv 475 "
-# define ERR_BADCHANNELKEY_MSG " :Cannot join channel (+k)"
-# define ERR_KEYSET_CODE ":ircserv 467 "
-# define ERR_KEYSET_MSG " :Channel key already set"
-# define ERR_INVALIDMODEPARAM_CODE ":ircserv 696 "
-# define ERR_INVALIDMODEPARAM_MSG " :Invalid limit, must be a positive number"
+# include "Replies.hpp"
 
 class IrcServer;
 
@@ -60,7 +50,7 @@ class Channel {
 		void	setInviteOnly(bool status);
 		int		getUserLimit();
 		void	setUserLimit(int limit);
-		bool	canBeJoined(Client *client, std::string *msg, const std::string &key);
+		bool	canBeJoined(Client *client, std::string *code, std::string *msg, const std::string &key);
 		void	addInvite(Client *client);
 		void	setKey(const std::string &newKey);
 		std::string	&getKey();
@@ -68,9 +58,9 @@ class Channel {
 		std::string	getModeString();
 		void	cleanAll();
 
-		// Functions for MODE commands.
+		// Functions for MODE commands
 		// Each one gets only its own argument (empty if the flag takes none) and
-		// returns true only if the channel actually changed (so it gets broadcast).
+		// returns true only if the channel actually changed (so it gets broadcast)
 		typedef bool (Channel::*t_modeFunc)(IrcServer &server, Client *client, t_modeCmd cmd, const std::string &arg);
 		typedef struct s_modeEntry {
 			char	c;

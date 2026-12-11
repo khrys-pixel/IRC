@@ -4,10 +4,7 @@
 # include <string>
 # include <iostream>
 
-
-# include <stdio.h> //REMOVE LATER
 class Channel;
-
 
 class Client {
 private:
@@ -15,8 +12,8 @@ private:
 	std::string	_ip;
 	int			_port;
 	
-	std::string _inputBuffer;
-	std::string _outputBuffer;
+	std::string	_inputBuffer;
+	std::string	_outputBuffer;
 
 	bool		_isRegistered;
 	bool		_hasGivenPassword;
@@ -37,7 +34,7 @@ public:
 	const std::string& getOutputBuffer() const;
 	void removeFromOutputBuffer(int bytesSent);
 
-	// Getters & Setters
+	// Getters & setters
 	int getFd() const;
 	const std::string& getIp() const;
 	int getPort() const;

@@ -108,7 +108,7 @@ AI tools were used as a support tool for:
 
 - **Understanding the protocol**: clarifying parts of the RFCs, numeric reply formats and edge cases of some commands.
 - **Debugging**: explaining compiler errors and reviewing logic in specific handlers.
-- - **Testing support**: running additional extensive tests.
+- **Testing support**: running additional extensive tests.
 - **Documentation**: drafting this README, which was then reviewed and edited by the authors.
 
 All design decisions and the server code were written and reviewed by the team members.

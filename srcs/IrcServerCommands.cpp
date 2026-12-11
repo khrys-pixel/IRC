@@ -19,47 +19,47 @@ void IrcServer::checkAndRegister(Client* client) {
 		!client->getNickname().empty() && !client->getUsername().empty()) {
 		client->setRegistered(true);
 
-		// Standard RFC 1459 registration sequence
-		sendToClientBuffer(client, ":ircserv 001 " + nick + " :Welcome to the ft_irc Network " + nick);
-		sendToClientBuffer(client, ":ircserv 002 " + nick + " :Your host is ircserv, running version 1.0");
-		sendToClientBuffer(client, ":ircserv 003 " + nick + " :This server was created today");
-		sendToClientBuffer(client, ":ircserv 004 " + nick + " ircserv 1.0 io itkol");
+		formatAndSend(client, NULL, NULL, RPL_WELCOME_MSG + nick, RPL_WELCOME_CODE);
+		formatAndSend(client, NULL, NULL, RPL_YOURHOST_MSG, RPL_YOURHOST_CODE);
+		formatAndSend(client, NULL, NULL, RPL_CREATED_MSG, RPL_CREATED_CODE);
+		formatAndSend(client, NULL, NULL, RPL_MYINFO_MSG, RPL_MYINFO_CODE);
 	}
 }
 
 void	IrcServer::handlePass(Client* client, const std::vector<std::string>& params) {
 	if (client->isRegistered()) {
-		sendToClientBuffer(client, ":ircserv 462 * :You may not reregister");
+		formatAndSend(client, NULL, NULL, ERR_ALREADYREGISTERED_MSG, ERR_ALREADYREGISTERED_CODE);
 		return;
 	}
 	if (params.empty()) {
-		sendToClientBuffer(client, ":ircserv 461 * PASS :Not enough parameters");
+		formatAndSend(client, NULL, NULL, " PASS" ERR_NEEDMOREPARAMS_MSG, ERR_NEEDMOREPARAMS_CODE);
 		return;
 	}
 	if (params[0] == _password) {
 		client->setHasGivenPassword(true);
 	} else {
-		sendToClientBuffer(client, ":ircserv 464 * :Password incorrect");
+		formatAndSend(client, NULL, NULL, ERR_PASSWDMISMATCH_MSG, ERR_PASSWDMISMATCH_CODE);
 		return ;
 	}
 }
 
 void	IrcServer::handleNick(Client* client, const std::vector<std::string>& params) {
 	if (params.empty()) {
-		sendToClientBuffer(client, ":ircserv 431 * :No nickname given");
+		formatAndSend(client, NULL, NULL, ERR_NONICKNAMEGIVEN_MSG, ERR_NONICKNAMEGIVEN_CODE);
 		return;
 	}
 	if (!checkNickFormat(params[0])) {
-		sendToClientBuffer(client, std::string(ERR_ERRONEUSNICKNAME_CODE) + "* " + params[0] + ERR_ERRONEUSNICKNAME_MSG);
+		formatAndSend(client, NULL, NULL, " " + params[0] + ERR_ERRONEUSNICKNAME_MSG, ERR_ERRONEUSNICKNAME_CODE);
 		return ;
 	}
 	Client *existing = findClientByNick(params[0]);
 	if (existing && existing != client) {
-		sendToClientBuffer(client, std::string(ERR_NICKINUSE_CODE) + "* " + params[0] + ERR_NICKINUSE_MSG);
+		formatAndSend(client, NULL, NULL, " " + params[0] + ERR_NICKINUSE_MSG, ERR_NICKINUSE_CODE);
 		return ;
 	}
+	// Same nick, nothing to do
 	if (existing == client && client->getNickname() == params[0])
-		return ; // same nick, nothing to do
+		return ;
 
 	if (!client->isRegistered()) {
 		client->setNickname(params[0]);
@@ -87,7 +87,7 @@ void	IrcServer::handleNick(Client* client, const std::vector<std::string>& param
 
 void	IrcServer::handleUser(Client* client, const std::vector<std::string>& params) {
 	if (params.size() < 4) {
-		sendToClientBuffer(client, std::string(ERR_NEEDMOREPARAMS_CODE) + "* USER" + ERR_NEEDMOREPARAMS_MSG);
+		formatAndSend(client, NULL, NULL, " USER" ERR_NEEDMOREPARAMS_MSG, ERR_NEEDMOREPARAMS_CODE);
 		return;
 	}
 	client->setUsername(params[0]);
@@ -103,62 +103,57 @@ void	IrcServer::handlePing(Client* client, const std::vector<std::string>& param
 // Syntax: JOIN #channel
 void IrcServer::handleJoin(Client* client, const std::vector<std::string>& params) {
 	if (params.empty()) {
-		sendToClientBuffer(client, ERR_NEEDMOREPARAMS_CODE + client->getNickname() + " JOIN" + ERR_NEEDMOREPARAMS_MSG);
+		formatAndSend(client, NULL, NULL, " JOIN" ERR_NEEDMOREPARAMS_MSG, ERR_NEEDMOREPARAMS_CODE);
 		return;
 	}
 
 	std::string chanName = params[0];
 	if (chanName.empty() || chanName[0] != '#') {
-		sendToClientBuffer(client, ERR_NOSUCHCHANNEL_CODE + client->getNickname() + " " + chanName + ERR_NOSUCHCHANNEL_MSG);
+		formatAndSend(client, NULL, NULL, " " + chanName + ERR_NOSUCHCHANNEL_MSG, ERR_NOSUCHCHANNEL_CODE);
 		return;
 	}
 
 	bool	isFirst = false;
-	// Retrieve or create the channel
 	if (_channels.find(chanName) == _channels.end()) {
 		_channels[chanName] = new Channel(chanName);
 		isFirst = true;
 	}
 	Channel* chan = _channels[chanName];
-	// Check if user can join channel
-	// pass key as param
-	std::string	msg = "";
+	std::string	code;
+	std::string	msg;
 	std::string	optionalKey = (params.size() > 1) ? ((params[1].empty()) ? std::string() : params[1]) : std::string();
-	if (!chan->canBeJoined(client, &msg, optionalKey)) {
-		sendToClientBuffer(client, msg);
+	if (!chan->canBeJoined(client, &code, &msg, optionalKey)) {
+		formatAndSend(client, NULL, NULL, msg, code);
 		return ;
 	}
 	chan->addMember(client);
 	if (isFirst)
 		chan->addOperator(client);
 
-	// Broadcast JOIN notification to channel members
 	std::string joinMsg = ":" + client->getHostmask() + " JOIN " + chanName;
 	const std::map<int, Client*>& members = chan->getMembers();
 	for (std::map<int, Client*>::const_iterator m = members.begin(); m != members.end(); ++m)
 		sendToClientBuffer(m->second, joinMsg);
 
-	// Send Channel Topic (331 or 332)
 	if (chan->getTopic().empty()) {
-		sendToClientBuffer(client, ":ircserv 331 " + client->getNickname() + " " + chanName + " :No topic is set");
+		formatAndSend(client, NULL, NULL, " " + chanName + RPL_NOTOPIC_MSG, RPL_NOTOPIC_CODE);
 	} else {
-		sendToClientBuffer(client, ":ircserv 332 " + client->getNickname() + " " + chanName + " :" + chan->getTopic());
+		formatAndSend(client, NULL, NULL, " " + chanName + " :" + chan->getTopic(), RPL_TOPIC_CODE);
 	}
 
-	// Send Member List (353) & End of /NAMES (366)
-	sendToClientBuffer(client, ":ircserv 353 " + client->getNickname() + " = " + chanName + " :" + chan->getMemberListString());
-	sendToClientBuffer(client, ":ircserv 366 " + client->getNickname() + " " + chanName + " :End of /NAMES list");
+	formatAndSend(client, NULL, NULL, " = " + chanName + " :" + chan->getMemberListString(), RPL_NAMREPLY_CODE);
+	formatAndSend(client, NULL, NULL, " " + chanName + RPL_ENDOFNAMES_MSG, RPL_ENDOFNAMES_CODE);
 
 }
 
 // Syntax: PRIVMSG nickname :msg
 void	IrcServer::handlePrivmsg(Client* client, const std::vector<std::string>& params) {
 	if (params.empty() || params[0].empty()) {
-		sendToClientBuffer(client, ERR_NORECIPIENT_CODE + client->getNickname() + ERR_NORECIPIENT_MSG);
+		formatAndSend(client, NULL, NULL, ERR_NORECIPIENT_MSG, ERR_NORECIPIENT_CODE);
 		return;
 	}
 	if (params.size() < 2 || params[1].empty()) {
-		sendToClientBuffer(client, ERR_NOTEXTTOSEND_CODE + client->getNickname() + ERR_NOTEXTTOSEND_MSG);
+		formatAndSend(client, NULL, NULL, ERR_NOTEXTTOSEND_MSG, ERR_NOTEXTTOSEND_CODE);
 		return;
 	}
 
@@ -167,12 +162,12 @@ void	IrcServer::handlePrivmsg(Client* client, const std::vector<std::string>& pa
 		return ;
 	}
 
-	Client	*reciever = findClientByNick(params[0]);
-	if (!reciever) {
-		sendToClientBuffer(client, ERR_NOSUCHNICK_CODE + client->getNickname() + " " + params[0] + ERR_NOSUCHNICK_MSG);
+	Client	*receiver = findClientByNick(params[0]);
+	if (!receiver) {
+		formatAndSend(client, NULL, NULL, " " + params[0] + ERR_NOSUCHNICK_MSG, ERR_NOSUCHNICK_CODE);
 		return ;
 	}
-	formatAndSend(reciever, client, NULL, " :" + params[1], "PRIVMSG");
+	formatAndSend(receiver, client, NULL, " :" + params[1], "PRIVMSG");
 }
 
 // Syntax: PRIVMSG #channel :msg
@@ -180,12 +175,12 @@ void	IrcServer::handleChannelMsg(Client* client, const std::vector<std::string>&
 	std::string	channelName = params[0];
 	std::map<std::string, Channel*>::iterator it = _channels.find(channelName);
 	if (it == _channels.end()) {
-		sendToClientBuffer(client, ERR_NOSUCHCHANNEL_CODE + client->getNickname() + " " + channelName + ERR_NOSUCHCHANNEL_MSG);
+		formatAndSend(client, NULL, NULL, " " + channelName + ERR_NOSUCHCHANNEL_MSG, ERR_NOSUCHCHANNEL_CODE);
 		return;
 	}
 	Channel* channel = it->second;
 	if (!channel->isChannelMember(client)) {
-		sendToClientBuffer(client, ERR_CANNOTSENDTOCHAN_CODE + client->getNickname() + " " + channelName + ERR_CANNOTSENDTOCHAN_MSG);
+		formatAndSend(client, NULL, NULL, " " + channelName + ERR_CANNOTSENDTOCHAN_MSG, ERR_CANNOTSENDTOCHAN_CODE);
 		return ;
 	}
 	formatAndSend(NULL, client, channel, " :" + params[1], "PRIVMSG");
@@ -199,26 +194,26 @@ bool	IrcServer::getInfo(
 
 	std::map<std::string, Channel*>::iterator it = _channels.find(cName);
 	if (it == _channels.end()) {
-		sendToClientBuffer(client, ERR_NOSUCHCHANNEL_CODE + client->getNickname() + " " + cName + ERR_NOSUCHCHANNEL_MSG);
+		formatAndSend(client, NULL, NULL, " " + cName + ERR_NOSUCHCHANNEL_MSG, ERR_NOSUCHCHANNEL_CODE);
 		return false;
 	}
 	Channel	*chan = it->second;
 	if (needOp || chan->isInviteOnly()) {
 		if (!chan->isOperator(client)) {
-			sendToClientBuffer(client, ERR_CHANOPRIVSNEEDED_CODE + client->getNickname() + " " + chan->getName() + ERR_CHANOPRIVSNEEDED_MSG);
+			formatAndSend(client, NULL, NULL, " " + chan->getName() + ERR_CHANOPRIVSNEEDED_MSG, ERR_CHANOPRIVSNEEDED_CODE);
 			return false;
 		}
 	}
 
 	Client	*clientTarget = findClientByNick(tName);
 	if (!clientTarget && needTarget) {
-		sendToClientBuffer(client, ERR_NOSUCHNICK_CODE + client->getNickname() + " " + tName + ERR_NOSUCHNICK_MSG);
+		formatAndSend(client, NULL, NULL, " " + tName + ERR_NOSUCHNICK_MSG, ERR_NOSUCHNICK_CODE);
 		return false;
 	}
 	if (tMember && needTarget) {
 		if (!chan->isChannelMember(clientTarget)) {
-			sendToClientBuffer(client, ERR_USERNOTINCHANNEL_CODE + client->getNickname() + " " + clientTarget->getNickname()
-								+ " " + chan->getName() + ERR_USERNOTINCHANNEL_MSG);
+			formatAndSend(client, NULL, NULL, " " + clientTarget->getNickname() + " " + chan->getName()
+								+ ERR_USERNOTINCHANNEL_MSG, ERR_USERNOTINCHANNEL_CODE);
 			return false;
 		}
 	}
@@ -231,18 +226,17 @@ bool	IrcServer::getInfo(
 // Syntax: MODE #channel|nickname [[+|-]modechars [parameters]]
 void	IrcServer::handleMode(Client* client, const std::vector<std::string>& params) {
 	if (params.empty()) {
-		sendToClientBuffer(client, ERR_NEEDMOREPARAMS_CODE + client->getNickname() + " MODE" + ERR_NEEDMOREPARAMS_MSG);
+		formatAndSend(client, NULL, NULL, " MODE" ERR_NEEDMOREPARAMS_MSG, ERR_NEEDMOREPARAMS_CODE);
 		return;
 	}
 
 	if (params.size() == 1) {
 		std::map<std::string, Channel*>::iterator it = _channels.find(params[0]);
 		if (it == _channels.end()) {
-			sendToClientBuffer(client, ERR_NOSUCHCHANNEL_CODE + client->getNickname() + " " + params[0] + ERR_NOSUCHCHANNEL_MSG);
+			formatAndSend(client, NULL, NULL, " " + params[0] + ERR_NOSUCHCHANNEL_MSG, ERR_NOSUCHCHANNEL_CODE);
 			return ;
 		}
-		std::string msg = RPL_CHANNELMODEIS_CODE + client->getNickname() + " " + it->second->getName() + " " + it->second->getModeString();
-		sendToClientBuffer(client, msg);
+		formatAndSend(client, NULL, NULL, " " + it->second->getName() + " " + it->second->getModeString(), RPL_CHANNELMODEIS_CODE);
 		return ;
 	}
 
@@ -282,14 +276,14 @@ std::string	IrcServer::applyChannelModes(Client* client, Channel* channel, const
 			}
 		}
 		if (idx == -1) {
-			sendToClientBuffer(client, ERR_UNKNOWNMODE_CODE + client->getNickname() + " " + c + ERR_UNKNOWNMODE_MSG);
+			formatAndSend(client, NULL, NULL, " " + std::string(1, c) + ERR_UNKNOWNMODE_MSG, ERR_UNKNOWNMODE_CODE);
 			continue ;
 		}
 
 		std::string	arg;
 		if (Channel::modeNeedsArg(sign, c)) {
 			if (argIdx >= params.size() || params[argIdx].empty()) {
-				sendToClientBuffer(client, ERR_NEEDMOREPARAMS_CODE + client->getNickname() + " MODE" + ERR_NEEDMOREPARAMS_MSG);
+				formatAndSend(client, NULL, NULL, " MODE" ERR_NEEDMOREPARAMS_MSG, ERR_NEEDMOREPARAMS_CODE);
 				continue ;
 			}
 			arg = params[argIdx++];
@@ -316,7 +310,7 @@ std::string	IrcServer::applyChannelModes(Client* client, Channel* channel, const
 // Syntax: KICK #channel nickname [:comment]
 void	IrcServer::handleKick(Client* client, const std::vector<std::string>& params) {
 	if (params.size() < 2) {
-		sendToClientBuffer(client, ERR_NEEDMOREPARAMS_CODE + client->getNickname() + " KICK" + ERR_NEEDMOREPARAMS_MSG);
+		formatAndSend(client, NULL, NULL, " KICK" ERR_NEEDMOREPARAMS_MSG, ERR_NEEDMOREPARAMS_CODE);
 		return;
 	}
 
@@ -338,7 +332,7 @@ void	IrcServer::handleKick(Client* client, const std::vector<std::string>& param
 // Syntax: INVITE nickname #channel
 void	IrcServer::handleInvite(Client* client, const std::vector<std::string>& params) {
 	if (params.size() < 2) {
-		sendToClientBuffer(client, ERR_NEEDMOREPARAMS_CODE + client->getNickname() + " INVITE" + ERR_NEEDMOREPARAMS_MSG);
+		formatAndSend(client, NULL, NULL, " INVITE" ERR_NEEDMOREPARAMS_MSG, ERR_NEEDMOREPARAMS_CODE);
 		return;
 	}
 
@@ -348,21 +342,21 @@ void	IrcServer::handleInvite(Client* client, const std::vector<std::string>& par
 		return ;
 
 	channel->addInvite(targetClient);
-	sendToClientBuffer(client, RPL_INVITING_CODE + client->getNickname() + " " + targetClient->getNickname() + " " + channel->getName());
+	formatAndSend(client, NULL, NULL, " " + targetClient->getNickname() + " " + channel->getName(), RPL_INVITING_CODE);
 	std::string	msg = " :" + channel->getName();
-	formatAndSend(targetClient, client, NULL, msg, " INVITE");
+	formatAndSend(targetClient, client, NULL, msg, "INVITE");
 }
 
 // Syntax: TOPIC #channel [newtopic]
 void	IrcServer::handleTopic(Client* client, const std::vector<std::string>& params) {
 	if (params.size() < 1) {
-		sendToClientBuffer(client, ERR_NEEDMOREPARAMS_CODE + client->getNickname() + " TOPIC" + ERR_NEEDMOREPARAMS_MSG);
+		formatAndSend(client, NULL, NULL, " TOPIC" ERR_NEEDMOREPARAMS_MSG, ERR_NEEDMOREPARAMS_CODE);
 		return ;
 	}
 
 	std::map<std::string, Channel*>::iterator it = _channels.find(params[0]);
 	if (it == _channels.end()) {
-		sendToClientBuffer(client, ERR_NOSUCHCHANNEL_CODE + client->getNickname() + " " + params[0] + ERR_NOSUCHCHANNEL_MSG);
+		formatAndSend(client, NULL, NULL, " " + params[0] + ERR_NOSUCHCHANNEL_MSG, ERR_NOSUCHCHANNEL_CODE);
 		return ;
 	}
 	Channel	*channel = it->second;
@@ -370,15 +364,15 @@ void	IrcServer::handleTopic(Client* client, const std::vector<std::string>& para
 	if (params.size() == 1) {
 		std::string	topic = channel->getTopic();
 		if (topic.empty()) {
-			sendToClientBuffer(client, RPL_NOTOPIC_CODE + client->getNickname() + " " + channel->getName() + RPL_NOTOPIC_MSG);
+			formatAndSend(client, NULL, NULL, " " + channel->getName() + RPL_NOTOPIC_MSG, RPL_NOTOPIC_CODE);
 			return ;
 		}
-		sendToClientBuffer(client, RPL_TOPIC_CODE + client->getNickname() + " " + channel->getName() + " :" + topic);
+		formatAndSend(client, NULL, NULL, " " + channel->getName() + " :" + topic, RPL_TOPIC_CODE);
 		return ;
 	}
 
 	if (channel->isRestrictedTopic() && !channel->isOperator(client)) {
-		sendToClientBuffer(client, ERR_CHANOPRIVSNEEDED_CODE + client->getNickname() + " " + channel->getName() + ERR_CHANOPRIVSNEEDED_MSG);
+		formatAndSend(client, NULL, NULL, " " + channel->getName() + ERR_CHANOPRIVSNEEDED_MSG, ERR_CHANOPRIVSNEEDED_CODE);
 		return ;
 	}
 	channel->setTopic(params[1]);
